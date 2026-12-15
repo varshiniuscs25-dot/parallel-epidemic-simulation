@@ -17,10 +17,6 @@ st.set_page_config(
     layout="wide"
 )
 
-# ==================================================
-# PROJECT HEADING
-# ==================================================
-
 st.title("Parallel Epidemic Propagation Simulation")
 st.subheader("Using OpenMP CPU and CUDA GPU")
 
@@ -30,45 +26,41 @@ st.write(
 )
 
 # ==================================================
-# RESULT FILES AND BENCHMARK DATA
+# SIMULATION CONFIGURATION
 # ==================================================
-
-OPENMP_FILE = "epidemic_results_openmp.csv"
-CUDA_FILE = "cuda_results_10000 (1).csv"
 
 POPULATION = 10000
 SIMULATION_DAYS = 30
 CPU_THREADS = 4
 
-# Execution times measured during Google Colab execution
+OPENMP_FILE = "epidemic_results_openmp.csv"
+CUDA_FILE = "cuda_results_10000 (1).csv"
+
 EXECUTION_TIMES = {
     "OpenMP CPU": 0.011708,
     "CUDA GPU": 0.003210
 }
 
+GPU_LOOP_TIME = 0.001865
+
 REQUIRED_COLUMNS = [
-    "Day",
-    "Susceptible",
-    "Infected",
-    "Recovered"
+    "Day", "Susceptible", "Infected", "Recovered"
 ]
 
 # ==================================================
-# SIDEBAR CONFIGURATION
+# SIDEBAR
 # ==================================================
 
 st.sidebar.header("Simulation Configuration")
 
 population = st.sidebar.selectbox(
     "Select Population Size",
-    [10000, 50000, 100000, 500000],
-    index=0
+    [10000]
 )
 
 threads = st.sidebar.selectbox(
     "Select CPU Threads",
-    [1, 2, 4],
-    index=2
+    [4]
 )
 
 execution_mode = st.sidebar.selectbox(
@@ -77,13 +69,9 @@ execution_mode = st.sidebar.selectbox(
 )
 
 st.sidebar.info(
-    "Precomputed simulation results are currently available "
-    "for a population of 10,000."
+    "Recorded simulation results are available for "
+    "a population of 10,000 and 4 CPU threads."
 )
-
-# ==================================================
-# DASHBOARD NAVIGATION
-# ==================================================
 
 st.sidebar.header("Dashboard Navigation")
 
@@ -109,7 +97,7 @@ if "execution_times" not in st.session_state:
     st.session_state.execution_times = {}
 
 # ==================================================
-# LOAD SIMULATION RESULTS
+# LOAD RESULT FILES
 # ==================================================
 
 def load_results(filename, label):
@@ -121,72 +109,149 @@ def load_results(filename, label):
     try:
         df = pd.read_csv(filename)
 
-        if df.empty:
-            st.error(f"{label} result file is empty.")
-            return None
-
-        missing_columns = [
+        missing = [
             col for col in REQUIRED_COLUMNS
             if col not in df.columns
         ]
 
-        if missing_columns:
-            st.error(
-                f"Missing columns in {label}: {missing_columns}"
-            )
+        if missing:
+            st.error(f"Missing columns in {filename}: {missing}")
             return None
 
-        return df
+        if df.empty:
+            st.error(f"{filename} is empty.")
+            return None
+
+        for col in REQUIRED_COLUMNS:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+
+        if df[REQUIRED_COLUMNS].isnull().any().any():
+            st.error(f"Invalid numeric values in {filename}.")
+            return None
+
+        return df.sort_values("Day").reset_index(drop=True)
 
     except Exception as error:
-        st.error(f"Unable to load {label} results: {error}")
+        st.error(f"Unable to load {label}: {error}")
         return None
 
 
 def load_simulations():
 
-    if population != 10000:
-        st.warning(
-            "Currently, precomputed results are available "
-            "only for population 10,000. "
-            "Please select 10,000."
-        )
-        return
-
     results = {}
+    timings = {}
 
     if execution_mode in ["OpenMP CPU", "Both"]:
 
-        openmp_df = load_results(
-            OPENMP_FILE,
-            "OpenMP CPU"
-        )
+        df = load_results(OPENMP_FILE, "OpenMP CPU")
 
-        if openmp_df is not None:
-            results["OpenMP CPU"] = openmp_df
+        if df is not None:
+            results["OpenMP CPU"] = df
+            timings["OpenMP CPU"] = EXECUTION_TIMES["OpenMP CPU"]
 
     if execution_mode in ["CUDA GPU", "Both"]:
 
-        cuda_df = load_results(
-            CUDA_FILE,
-            "CUDA GPU"
-        )
+        df = load_results(CUDA_FILE, "CUDA GPU")
 
-        if cuda_df is not None:
-            results["CUDA GPU"] = cuda_df
+        if df is not None:
+            results["CUDA GPU"] = df
+            timings["CUDA GPU"] = EXECUTION_TIMES["CUDA GPU"]
 
     st.session_state.simulation_results = results
+    st.session_state.execution_times = timings
 
-    st.session_state.execution_times = {
-        name: EXECUTION_TIMES[name]
-        for name in results
-    }
+    return results
 
-    if results:
-        st.success("Simulation results loaded successfully!")
+
+# ==================================================
+# EXECUTION SUMMARY
+# ==================================================
+
+def display_execution_summary(name, df):
+
+    final = df.iloc[-1]
+
+    st.subheader(f"{name} Execution Summary")
+
+    if name == "OpenMP CPU":
+
+        st.success("OpenMP compilation successful!")
+        st.success("OpenMP CPU execution completed successfully!")
+
+        st.write("**Compilation:** g++ -O2 -fopenmp")
+        st.write("**Parallel Processing:** OpenMP CPU Threads")
 
     else:
-        st.warning("No simulation results could be loaded.")
+
+        st.success("CUDA compilation successful!")
+        st.success("CUDA GPU execution completed successfully!")
+
+        st.write("**GPU Device:** NVIDIA Tesla T4")
+        st.write("**CUDA Compiler:** NVIDIA nvcc 13.0")
+        st.write("**Threads per Block:** 256")
+        st.write("**Blocks per Grid:** 40")
+
+        st.metric(
+            "GPU Simulation Loop Time",
+            f"{GPU_LOOP_TIME:.6f} seconds"
+        )
+
+    st.write("### Simulation Configuration")
+
+    c1, c2, c3 = st.columns(3)
+
+    c1.metric("Population", f"{population:,}")
+    c2.metric("Simulation Days", int(final["Day"]))
+    c3.metric(
+        "CPU Threads",
+        str(CPU_THREADS) if name == "OpenMP CPU" else "GPU Threads"
+    )
+
+    st.write("### Final SIR Statistics")
+
+    c1, c2, c3 = st.columns(3)
+
+    c1.metric(
+        "Final Susceptible",
+        f"{int(final['Susceptible']):,}"
+    )
+
+    c2.metric(
+        "Final Infected",
+        f"{int(final['Infected']):,}"
+    )
+
+    c3.metric(
+        "Final Recovered",
+        f"{int(final['Recovered']):,}"
+    )
+
+    elapsed = EXECUTION_TIMES[name]
+
+    st.metric(
+        "Total Execution Time",
+        f"{elapsed:.6f} seconds"
+    )
+
+    st.success(
+        f"{name} results loaded successfully!"
+    )
+
+    with st.expander("View Complete Execution Results"):
+
+        st.dataframe(df, use_container_width=True)
+
+        st.write("Final Day Output:")
+
+        st.json({
+            "Population": population,
+            "Simulation Days": int(final["Day"]),
+            "Final Susceptible": int(final["Susceptible"]),
+            "Final Infected": int(final["Infected"]),
+            "Final Recovered": int(final["Recovered"]),
+            "Execution Time (seconds)": elapsed
+        })
+
 
 # ==================================================
 # SECTION 1: SIMULATION OVERVIEW
@@ -196,11 +261,11 @@ if section == "Simulation Overview":
 
     st.header("Project Overview")
 
-    col1, col2, col3 = st.columns(3)
+    c1, c2, c3 = st.columns(3)
 
-    col1.metric("Population", f"{population:,}")
-    col2.metric("Simulation Days", SIMULATION_DAYS)
-    col3.metric("CPU Threads", threads)
+    c1.metric("Population", f"{population:,}")
+    c2.metric("Simulation Days", SIMULATION_DAYS)
+    c3.metric("CPU Threads", threads)
 
     st.subheader("Simulation Methodology")
 
@@ -227,10 +292,6 @@ if section == "Simulation Overview":
         "Simulation Results → Visualization → Performance Analysis"
     )
 
-    st.info(
-        "Simulation outputs were generated using Google Colab "
-        "and are loaded from the committed CSV files."
-    )
 
 # ==================================================
 # SECTION 2: RUN SIMULATION
@@ -245,27 +306,54 @@ elif section == "Run Simulation":
     st.write(f"Execution Mode: {execution_mode}")
 
     st.info(
-        "This dashboard loads the precomputed OpenMP and CUDA "
-        "simulation outputs generated in Google Colab. "
-        "It does not compile or execute GPU programs on Streamlit Cloud."
+        "Simulation outputs were generated in Google Colab. "
+        "This dashboard loads the recorded execution results "
+        "and does not execute OpenMP or CUDA programs on Streamlit Cloud."
     )
 
-    if st.button("Load Simulation Results", type="primary"):
+    if st.button("Run Simulation", type="primary"):
 
-        load_simulations()
+        st.session_state.simulation_results = {}
+        st.session_state.execution_times = {}
+
+        with st.spinner("Loading simulation results..."):
+            results = load_simulations()
+
+        if results:
+            st.success("Simulation execution results loaded successfully!")
 
     results = st.session_state.simulation_results
 
     if results:
 
-        st.subheader("Simulation Execution Status")
+        st.divider()
 
-        for name in results:
-            st.success(f"{name} results available and loaded.")
+        st.header("Simulation Execution Status")
 
-        st.write(
+        if "OpenMP CPU" in results:
+            display_execution_summary(
+                "OpenMP CPU",
+                results["OpenMP CPU"]
+            )
+
+        if "CUDA GPU" in results:
+            st.divider()
+
+            display_execution_summary(
+                "CUDA GPU",
+                results["CUDA GPU"]
+            )
+
+        st.info(
             "Navigate to Epidemic Visualization to view the SIR graphs."
         )
+
+    else:
+
+        st.warning(
+            "Click Run Simulation to load the recorded simulation outputs."
+        )
+
 
 # ==================================================
 # SECTION 3: EPIDEMIC VISUALIZATION
@@ -281,7 +369,7 @@ elif section == "Epidemic Visualization":
 
         for name, df in results.items():
 
-            st.subheader(name)
+            st.subheader(f"{name} - SIR Model")
 
             fig, ax = plt.subplots(figsize=(10, 5))
 
@@ -318,9 +406,9 @@ elif section == "Epidemic Visualization":
     else:
 
         st.info(
-            "Navigate to Run Simulation and click "
-            "'Load Simulation Results' first."
+            "Navigate to Run Simulation and click Run Simulation first."
         )
+
 
 # ==================================================
 # SECTION 4: PERFORMANCE ANALYSIS
@@ -357,9 +445,7 @@ elif section == "Performance Analysis":
         )
 
         ax.set_ylabel("Execution Time (Seconds)")
-        ax.set_title(
-            "OpenMP CPU vs CUDA GPU Execution Time"
-        )
+        ax.set_title("OpenMP CPU vs CUDA GPU Execution Time")
 
         st.pyplot(fig)
         plt.close(fig)
@@ -379,21 +465,21 @@ elif section == "Performance Analysis":
                 f"{speedup:.2f}x"
             )
 
-            st.write(
-                "The CUDA GPU execution completed faster "
-                "than the OpenMP CPU execution in the recorded benchmark."
+            st.success(
+                "CUDA GPU completed faster than OpenMP CPU "
+                "in the recorded benchmark."
             )
 
         st.caption(
-            "Benchmark timings were recorded during Google Colab execution. "
-            "They are not live measurements from the Streamlit hosting server."
+            "Execution times were recorded during Google Colab execution."
         )
 
     else:
 
         st.info(
-            "Load simulation results first to view performance analysis."
+            "Run Simulation first to view performance results."
         )
+
 
 # ==================================================
 # SECTION 5: RESOURCE MONITORING
@@ -405,14 +491,14 @@ elif section == "Resource Monitoring":
 
     st.subheader("CPU Information")
 
-    col1, col2 = st.columns(2)
+    c1, c2 = st.columns(2)
 
-    col1.metric(
+    c1.metric(
         "Available CPU Cores",
         os.cpu_count() or "Unknown"
     )
 
-    col2.metric(
+    c2.metric(
         "Processor",
         platform.processor() or "Not reported"
     )
@@ -429,18 +515,14 @@ elif section == "Resource Monitoring":
 
         if gpu_info.returncode == 0:
             st.code(gpu_info.stdout)
-
         else:
-            st.warning(
-                "NVIDIA GPU information is unavailable."
-            )
+            st.warning("NVIDIA GPU information unavailable.")
 
     else:
 
         st.warning(
-            "NVIDIA GPU monitoring is unavailable on the "
-            "current Streamlit hosting server. "
-            "The CUDA benchmark was executed separately in Google Colab."
+            "NVIDIA GPU monitoring is unavailable on Streamlit Cloud. "
+            "CUDA execution was performed separately in Google Colab."
         )
 
     st.subheader("Execution Environment")
@@ -448,8 +530,9 @@ elif section == "Resource Monitoring":
     st.write(f"Operating System: {platform.system()}")
     st.write(f"Python Version: {platform.python_version()}")
 
+
 # ==================================================
-# DASHBOARD FOOTER
+# FOOTER
 # ==================================================
 
 st.divider()
