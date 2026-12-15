@@ -1,15 +1,15 @@
 
 import streamlit as st
 import pandas as pd
-import subprocess
 import os
-import time
 import shutil
+import subprocess
+import platform
 import matplotlib.pyplot as plt
 
-# --------------------------------------------------
+# ==================================================
 # PAGE CONFIGURATION
-# --------------------------------------------------
+# ==================================================
 
 st.set_page_config(
     page_title="Parallel Epidemic Propagation Simulation",
@@ -17,9 +17,9 @@ st.set_page_config(
     layout="wide"
 )
 
-# --------------------------------------------------
+# ==================================================
 # PROJECT HEADING
-# --------------------------------------------------
+# ==================================================
 
 st.title("Parallel Epidemic Propagation Simulation")
 st.subheader("Using OpenMP CPU and CUDA GPU")
@@ -29,20 +29,46 @@ st.write(
     "and comparing CPU and GPU parallel processing."
 )
 
-# --------------------------------------------------
+# ==================================================
+# RESULT FILES AND BENCHMARK DATA
+# ==================================================
+
+OPENMP_FILE = "epidemic_results_openmp.csv"
+CUDA_FILE = "cuda_results_10000 (1).csv"
+
+POPULATION = 10000
+SIMULATION_DAYS = 30
+CPU_THREADS = 4
+
+# Execution times measured during Google Colab execution
+EXECUTION_TIMES = {
+    "OpenMP CPU": 0.011708,
+    "CUDA GPU": 0.003210
+}
+
+REQUIRED_COLUMNS = [
+    "Day",
+    "Susceptible",
+    "Infected",
+    "Recovered"
+]
+
+# ==================================================
 # SIDEBAR CONFIGURATION
-# --------------------------------------------------
+# ==================================================
 
 st.sidebar.header("Simulation Configuration")
 
 population = st.sidebar.selectbox(
     "Select Population Size",
-    [10000, 50000, 100000, 500000]
+    [10000, 50000, 100000, 500000],
+    index=0
 )
 
 threads = st.sidebar.selectbox(
     "Select CPU Threads",
-    [1, 2, 4]
+    [1, 2, 4],
+    index=2
 )
 
 execution_mode = st.sidebar.selectbox(
@@ -50,9 +76,14 @@ execution_mode = st.sidebar.selectbox(
     ["OpenMP CPU", "CUDA GPU", "Both"]
 )
 
-# --------------------------------------------------
+st.sidebar.info(
+    "Precomputed simulation results are currently available "
+    "for a population of 10,000."
+)
+
+# ==================================================
 # DASHBOARD NAVIGATION
-# --------------------------------------------------
+# ==================================================
 
 st.sidebar.header("Dashboard Navigation")
 
@@ -67,9 +98,9 @@ section = st.sidebar.radio(
     ]
 )
 
-# --------------------------------------------------
+# ==================================================
 # SESSION STORAGE
-# --------------------------------------------------
+# ==================================================
 
 if "simulation_results" not in st.session_state:
     st.session_state.simulation_results = {}
@@ -77,206 +108,85 @@ if "simulation_results" not in st.session_state:
 if "execution_times" not in st.session_state:
     st.session_state.execution_times = {}
 
-
-# --------------------------------------------------
-# OPENMP COMPILATION
-# --------------------------------------------------
-
-def compile_openmp():
-
-    source_file = "epidemic_openmp_scalable.cpp"
-    executable = "epidemic_openmp_scalable"
-
-    if not os.path.exists(source_file):
-        st.error(f"OpenMP source file not found: {source_file}")
-        return False
-
-    compiler = shutil.which("g++")
-
-    if compiler is None:
-        st.error("G++ compiler is not available.")
-        return False
-
-    st.info("Compiling OpenMP C++ program...")
-
-    try:
-
-        result = subprocess.run(
-            [
-                compiler,
-                "-O2",
-                "-fopenmp",
-                source_file,
-                "-o",
-                executable
-            ],
-            capture_output=True,
-            text=True,
-            timeout=180
-        )
-
-        if result.returncode != 0:
-
-            st.error("OpenMP compilation failed.")
-            st.code(result.stderr[-4000:])
-            return False
-
-        os.chmod(executable, 0o755)
-
-        st.success("OpenMP compilation successful!")
-
-        return True
-
-    except Exception as error:
-
-        st.error(f"OpenMP compilation error: {error}")
-        return False
-
-
-# --------------------------------------------------
-# CUDA AVAILABILITY AND COMPILATION
-# --------------------------------------------------
-
-def compile_cuda():
-
-    source_file = "epidemic_cuda_scalable.cu"
-    executable = "epidemic_cuda_scalable"
-
-    if not os.path.exists(source_file):
-        st.error(f"CUDA source file not found: {source_file}")
-        return False
-
-    nvcc = shutil.which("nvcc")
-
-    if nvcc is None:
-        st.warning(
-            "CUDA cannot run because NVIDIA CUDA compiler (nvcc) "
-            "is unavailable in this hosting environment."
-        )
-        return False
-
-    gpu = subprocess.run(
-        ["nvidia-smi"],
-        capture_output=True,
-        text=True
-    )
-
-    if gpu.returncode != 0:
-        st.warning(
-            "No accessible NVIDIA GPU was detected. "
-            "CUDA execution is unavailable on this server."
-        )
-        return False
-
-    try:
-
-        st.info("Compiling CUDA program...")
-
-        result = subprocess.run(
-            [
-                nvcc,
-                source_file,
-                "-o",
-                executable
-            ],
-            capture_output=True,
-            text=True,
-            timeout=180
-        )
-
-        if result.returncode != 0:
-
-            st.error("CUDA compilation failed.")
-            st.code(result.stderr[-4000:])
-            return False
-
-        os.chmod(executable, 0o755)
-
-        st.success("CUDA compilation successful!")
-
-        return True
-
-    except Exception as error:
-
-        st.error(f"CUDA compilation error: {error}")
-        return False
-
-
-# --------------------------------------------------
-# SIMULATION EXECUTION FUNCTION
-# --------------------------------------------------
-
-def run_program(command, label):
-
-    st.write(f"Executing {label}...")
-
-    start_time = time.perf_counter()
-
-    try:
-
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=600
-        )
-
-        elapsed_time = time.perf_counter() - start_time
-
-        if result.returncode != 0:
-
-            st.error(f"{label} execution failed.")
-
-            st.code(result.stderr[-4000:])
-
-            return None
-
-        st.success(f"{label} completed successfully!")
-
-        if result.stdout:
-            st.code(result.stdout[-3000:])
-
-        return elapsed_time
-
-    except subprocess.TimeoutExpired:
-
-        st.error(f"{label} exceeded the execution time limit.")
-        return None
-
-    except Exception as error:
-
-        st.error(f"{label} execution error: {error}")
-        return None
-
-
-# --------------------------------------------------
-# LOAD SIMULATION OUTPUT
-# --------------------------------------------------
+# ==================================================
+# LOAD SIMULATION RESULTS
+# ==================================================
 
 def load_results(filename, label):
 
     if not os.path.exists(filename):
-
-        st.error(f"Output file not found: {filename}")
+        st.error(f"{label} result file not found: {filename}")
         return None
 
     try:
-
         df = pd.read_csv(filename)
 
         if df.empty:
-            st.error(f"{label} output file is empty.")
+            st.error(f"{label} result file is empty.")
             return None
 
-        st.success(f"{label} results loaded successfully!")
+        missing_columns = [
+            col for col in REQUIRED_COLUMNS
+            if col not in df.columns
+        ]
+
+        if missing_columns:
+            st.error(
+                f"Missing columns in {label}: {missing_columns}"
+            )
+            return None
 
         return df
 
     except Exception as error:
-
-        st.error(f"Unable to read {filename}: {error}")
+        st.error(f"Unable to load {label} results: {error}")
         return None
 
+
+def load_simulations():
+
+    if population != 10000:
+        st.warning(
+            "Currently, precomputed results are available "
+            "only for population 10,000. "
+            "Please select 10,000."
+        )
+        return
+
+    results = {}
+
+    if execution_mode in ["OpenMP CPU", "Both"]:
+
+        openmp_df = load_results(
+            OPENMP_FILE,
+            "OpenMP CPU"
+        )
+
+        if openmp_df is not None:
+            results["OpenMP CPU"] = openmp_df
+
+    if execution_mode in ["CUDA GPU", "Both"]:
+
+        cuda_df = load_results(
+            CUDA_FILE,
+            "CUDA GPU"
+        )
+
+        if cuda_df is not None:
+            results["CUDA GPU"] = cuda_df
+
+    st.session_state.simulation_results = results
+
+    st.session_state.execution_times = {
+        name: EXECUTION_TIMES[name]
+        for name in results
+    }
+
+    if results:
+        st.success("Simulation results loaded successfully!")
+
+    else:
+        st.warning("No simulation results could be loaded.")
 
 # ==================================================
 # SECTION 1: SIMULATION OVERVIEW
@@ -289,7 +199,7 @@ if section == "Simulation Overview":
     col1, col2, col3 = st.columns(3)
 
     col1.metric("Population", f"{population:,}")
-    col2.metric("Simulation Days", "30")
+    col2.metric("Simulation Days", SIMULATION_DAYS)
     col3.metric("CPU Threads", threads)
 
     st.subheader("Simulation Methodology")
@@ -310,6 +220,17 @@ if section == "Simulation Overview":
     st.write("- CUDA GPU Parallel Simulation")
     st.write("- CPU vs GPU Performance Comparison")
 
+    st.subheader("Project Workflow")
+
+    st.write(
+        "Contact Network → SIR Model → Parallel Processing → "
+        "Simulation Results → Visualization → Performance Analysis"
+    )
+
+    st.info(
+        "Simulation outputs were generated using Google Colab "
+        "and are loaded from the committed CSV files."
+    )
 
 # ==================================================
 # SECTION 2: RUN SIMULATION
@@ -323,103 +244,28 @@ elif section == "Run Simulation":
     st.write(f"Selected CPU Threads: {threads}")
     st.write(f"Execution Mode: {execution_mode}")
 
-    contact_file = f"contacts_{population}.csv"
+    st.info(
+        "This dashboard loads the precomputed OpenMP and CUDA "
+        "simulation outputs generated in Google Colab. "
+        "It does not compile or execute GPU programs on Streamlit Cloud."
+    )
 
-    if not os.path.exists(contact_file):
+    if st.button("Load Simulation Results", type="primary"):
 
-        st.error(f"Contact network not found: {contact_file}")
+        load_simulations()
 
-    elif st.button("Run Simulation", type="primary"):
+    results = st.session_state.simulation_results
 
-        results = {}
-        timings = {}
+    if results:
 
-        # ------------------------------------------
-        # OPENMP CPU EXECUTION
-        # ------------------------------------------
+        st.subheader("Simulation Execution Status")
 
-        if execution_mode in ["OpenMP CPU", "Both"]:
+        for name in results:
+            st.success(f"{name} results available and loaded.")
 
-            st.subheader("OpenMP CPU Simulation")
-
-            if compile_openmp():
-
-                command = [
-                    os.path.abspath("./epidemic_openmp_scalable"),
-                    str(population),
-                    str(threads)
-                ]
-
-                elapsed = run_program(
-                    command,
-                    "OpenMP CPU"
-                )
-
-                if elapsed is not None:
-
-                    filename = f"openmp_results_{population}.csv"
-
-                    df = load_results(filename, "OpenMP CPU")
-
-                    if df is not None:
-
-                        results["OpenMP CPU"] = df
-                        timings["OpenMP CPU"] = elapsed
-
-        # ------------------------------------------
-        # CUDA GPU EXECUTION
-        # ------------------------------------------
-
-        if execution_mode in ["CUDA GPU", "Both"]:
-
-            st.subheader("CUDA GPU Simulation")
-
-            if compile_cuda():
-
-                command = [
-                    os.path.abspath("./epidemic_cuda_scalable"),
-                    str(population)
-                ]
-
-                elapsed = run_program(
-                    command,
-                    "CUDA GPU"
-                )
-
-                if elapsed is not None:
-
-                    filename = f"cuda_results_{population}.csv"
-
-                    df = load_results(filename, "CUDA GPU")
-
-                    if df is not None:
-
-                        results["CUDA GPU"] = df
-                        timings["CUDA GPU"] = elapsed
-
-        # ------------------------------------------
-        # STORE RESULTS
-        # ------------------------------------------
-
-        st.session_state.simulation_results = results
-        st.session_state.execution_times = timings
-
-        if results:
-
-            st.success("Simulation execution completed!")
-
-            st.info(
-                "Navigate to Epidemic Visualization "
-                "to view the simulation graphs."
-            )
-
-        else:
-
-            st.warning(
-                "No simulation results were generated. "
-                "Check the compilation and execution messages above."
-            )
-
+        st.write(
+            "Navigate to Epidemic Visualization to view the SIR graphs."
+        )
 
 # ==================================================
 # SECTION 3: EPIDEMIC VISUALIZATION
@@ -436,23 +282,6 @@ elif section == "Epidemic Visualization":
         for name, df in results.items():
 
             st.subheader(name)
-
-            required_columns = [
-                "Day",
-                "Susceptible",
-                "Infected",
-                "Recovered"
-            ]
-
-            if not all(
-                column in df.columns
-                for column in required_columns
-            ):
-
-                st.error(
-                    f"Required SIR columns are missing in {name} results."
-                )
-                continue
 
             fig, ax = plt.subplots(figsize=(10, 5))
 
@@ -489,9 +318,9 @@ elif section == "Epidemic Visualization":
     else:
 
         st.info(
-            "Run a simulation first to display epidemic graphs."
+            "Navigate to Run Simulation and click "
+            "'Load Simulation Results' first."
         )
-
 
 # ==================================================
 # SECTION 4: PERFORMANCE ANALYSIS
@@ -538,7 +367,6 @@ elif section == "Performance Analysis":
         if (
             "OpenMP CPU" in timings
             and "CUDA GPU" in timings
-            and timings["CUDA GPU"] > 0
         ):
 
             speedup = (
@@ -547,23 +375,25 @@ elif section == "Performance Analysis":
             )
 
             st.metric(
-                "CPU Time / GPU Time",
+                "CUDA GPU Speedup Compared to OpenMP CPU",
                 f"{speedup:.2f}x"
             )
 
-        else:
-
-            st.info(
-                "Run both implementations on compatible hardware "
-                "to calculate CPU vs GPU speedup."
+            st.write(
+                "The CUDA GPU execution completed faster "
+                "than the OpenMP CPU execution in the recorded benchmark."
             )
+
+        st.caption(
+            "Benchmark timings were recorded during Google Colab execution. "
+            "They are not live measurements from the Streamlit hosting server."
+        )
 
     else:
 
         st.info(
-            "Run a simulation first to view performance results."
+            "Load simulation results first to view performance analysis."
         )
-
 
 # ==================================================
 # SECTION 5: RESOURCE MONITORING
@@ -575,9 +405,16 @@ elif section == "Resource Monitoring":
 
     st.subheader("CPU Information")
 
-    st.metric(
+    col1, col2 = st.columns(2)
+
+    col1.metric(
         "Available CPU Cores",
         os.cpu_count() or "Unknown"
+    )
+
+    col2.metric(
+        "Processor",
+        platform.processor() or "Not reported"
     )
 
     st.subheader("NVIDIA GPU Information")
@@ -591,22 +428,25 @@ elif section == "Resource Monitoring":
         )
 
         if gpu_info.returncode == 0:
-
             st.code(gpu_info.stdout)
 
         else:
-
             st.warning(
-                "NVIDIA GPU is unavailable in this environment."
+                "NVIDIA GPU information is unavailable."
             )
 
     else:
 
         st.warning(
-            "NVIDIA GPU monitoring is unavailable "
-            "on the current hosting server."
+            "NVIDIA GPU monitoring is unavailable on the "
+            "current Streamlit hosting server. "
+            "The CUDA benchmark was executed separately in Google Colab."
         )
 
+    st.subheader("Execution Environment")
+
+    st.write(f"Operating System: {platform.system()}")
+    st.write(f"Python Version: {platform.python_version()}")
 
 # ==================================================
 # DASHBOARD FOOTER
